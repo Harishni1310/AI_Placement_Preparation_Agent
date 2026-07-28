@@ -16,10 +16,12 @@ class ResumeRepository:
         # Check if same content already exists for this student
         existing = await self.db.resumes.find_one({"student_id": str(student_id), "content_hash": content_hash})
         if existing:
-            # Same content — just make it active, don't create new version
+            # Same content — refresh timestamp and make it active, don't create new version
             await self.db.resumes.update_many({"student_id": str(student_id), "is_active": True}, {"$set": {"is_active": False}})
-            await self.db.resumes.update_one({"_id": existing["_id"]}, {"$set": {"is_active": True}})
-            return existing
+            now = __import__('datetime').datetime.utcnow()
+            await self.db.resumes.update_one({"_id": existing["_id"]}, {"$set": {"is_active": True, "created_at": now, "file_path": file_path, "file_name": file_name}})
+            updated = await self.db.resumes.find_one({"_id": existing["_id"]})
+            return updated
 
         # New content — deactivate previous and save new version
         await self.db.resumes.update_many({"student_id": str(student_id), "is_active": True}, {"$set": {"is_active": False}})

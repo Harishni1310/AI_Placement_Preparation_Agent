@@ -123,6 +123,13 @@ class TestJobMatchingAgent:
         assert score == 0.0
         assert len(missing) == 2
 
+    def test_skill_score_falls_back_when_embedder_is_unavailable(self):
+        from backend.app.agents.job_matching.agent import _skill_score
+        with patch("backend.app.agents.job_matching.agent._embedder.encode", side_effect=RuntimeError("model unavailable")):
+            score, missing = _skill_score(["Python"], ["Python", "SQL"])
+        assert score >= 50.0
+        assert "SQL" in missing
+
     def test_cgpa_score_above_threshold(self):
         from backend.app.agents.job_matching.agent import _cgpa_score
         assert _cgpa_score(8.5, 7.0) == 100.0

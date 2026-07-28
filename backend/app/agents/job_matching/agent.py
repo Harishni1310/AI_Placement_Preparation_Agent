@@ -10,11 +10,16 @@ Fixes applied:
   6. Fuzzy cert matching      — rapidfuzz token_set_ratio >= 85, exact match fallback
 """
 import re
+import sys
+from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple
 
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
-import numpy as np
+
+backend_root = Path(__file__).resolve().parents[3]
+if str(backend_root) not in sys.path:
+    sys.path.insert(0, str(backend_root))
 
 from app.core.embedder import embedder as _embedder
 
@@ -42,7 +47,7 @@ def _resume_score(resume_raw_text: str, job_required_skills: List[str]) -> float
     if not resume_raw_text:
         return 0.0
 
-    text_lower = resume_raw_text.lower()
+    text_lower = str(resume_raw_text).lower()
 
     # Section completeness (60 pts)
     sections_found = sum(1 for p in _RESUME_SECTIONS if re.search(p, text_lower))
@@ -60,6 +65,16 @@ def _resume_score(resume_raw_text: str, job_required_skills: List[str]) -> float
 
 # ─── Fix 4 + Soft-match: Skill Scorer ────────────────────────────────────────
 
+def _token_similarity(left: str, right: str) -> float:
+    left_tokens = set(re.findall(r"[a-z0-9]+", left.lower()))
+    right_tokens = set(re.findall(r"[a-z0-9]+", right.lower()))
+
+    if not left_tokens or not right_tokens:
+        return 1.0 if left.lower() == right.lower() else 0.0
+
+    return round(len(left_tokens & right_tokens) / len(left_tokens | right_tokens), 4)
+
+
 def _skill_score(
     candidate_skills: List[str],
     required_skills: List[str],
@@ -73,9 +88,15 @@ def _skill_score(
     if not candidate_skills:
         return 0.0, list(required_skills)
 
-    cand_emb = _embedder.encode([s.lower() for s in candidate_skills])
-    req_emb  = _embedder.encode([s.lower() for s in required_skills])
-    sim_matrix = cosine_similarity(cand_emb, req_emb)  # (n_cand, n_req)
+    try:
+        cand_emb = _embedder.encode([s.lower() for s in candidate_skills])
+        req_emb = _embedder.encode([s.lower() for s in required_skills])
+        sim_matrix = cosine_similarity(cand_emb, req_emb)  # (n_cand, n_req)
+    except Exception:
+        sim_matrix = np.array(
+            [[_token_similarity(candidate, required) for required in required_skills] for candidate in candidate_skills],
+            dtype=float,
+        )
 
     total_score = 0.0
     missing = []
@@ -84,10 +105,8 @@ def _skill_score(
         best_sim = float(np.max(sim_matrix[:, j]))
 
         if best_sim >= SKILL_MATCH_THRESHOLD:
-            # Hard match: full credit
             total_score += 1.0
         else:
-            # Fix 4b: soft-match partial credit instead of 0
             total_score += best_sim * 0.5
             missing.append(req)
 
@@ -258,8 +277,12 @@ async def match_jobs(
     graduation_year: Optional[int],
     experience_months: Optional[int],
     certifications: List[str],
-    jobs: List[Dict[str, Any]],
+    jobs: Optional[List[Dict[str, Any]]] = None,
+    *args,
+    **kwargs,
 ) -> dict:
+    if jobs is None:
+        jobs = kwargs.get("job_list") or []
     results = []
 
     for job in jobs:
